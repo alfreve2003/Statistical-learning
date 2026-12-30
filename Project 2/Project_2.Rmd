@@ -8,9 +8,6 @@ date: "2026-12-30"
 knitr::opts_chunk$set(echo = TRUE)
 ```
 
-
-# Part 1. Exploring and representing functional data
-
 ```{r setup, message = FALSE, warning = FALSE}
 library(fda)
 library(ggplot2)
@@ -26,7 +23,10 @@ bike$dteday <- as.Date(bike$dteday)
 str(bike)
 ```
 
-## 1.1 Daily activity curves
+
+# Part 1. Exploring and representing functional data
+
+## 1.1
 
 Each day is represented by a curve $X_i(t)$, where $t = 0, 1,..., 23$ is the hour of the day and $X_i(t)$ is the number of rentals during that hour. We store the curves in a matrix with one row per day and one column per hour.
 
@@ -141,3 +141,18 @@ table(day_info$weathersit)
 ```
 Regarding the sources of variability, the first graphic shows that the standard deviation is almost zero during the night and reaches its maximum at the peak hours (8h and 17h - 18h), so the days differ mainly in the intensity of their peaks. The second one shows that all the seasons share the same shape, so the season only changes the level of the demand, with winter clearly below the rest. Finally, the weather has a similar effect: the worse the weather, the lower the demand during the whole day, although very few days belong to the rainy or snowy category.
 
+
+## 1.2
+
+In practice, the daily curves are only observed at 24 discrete points, $X_i(t_1), \ldots, X_i(t_{24})$, so we reconstruct a smooth function from these observations using a basis expansion:
+$$
+X_i(t) \approx \sum_{j=1}^{K} c_{ij}\,\phi_j(t), \qquad t \in [0, 24),
+$$
+where $\phi_1, \ldots, \phi_K$ are known basis functions and the coefficients $c_{i1}, \ldots, c_{iK}$ completely characterize the curve of day $i$. We compare the two bases seen in class:
+
+- **B-splines**: piecewise polynomial functions (cubic, order 4), suitable for smooth non-periodic functions. Since they are local, they can follow the sharp peaks without affecting the rest of the curve.
+- **Fourier**: sine and cosine functions, suitable for periodic functions. The daily activity is periodic, since the end of one day connects with the beginning of the next one, but these functions are global, so sharp peaks need many terms.
+
+The number of basis functions $K$ controls the smoothness of the curves: using too few basis functions may flatten the peaks, while using too many may capture noise instead of the underlying signal. As there are only 24 observations per day, $K$ must be clearly smaller than 24.
+
+The B-splines are defined on $[0, 23]$, the range of the observed hours. With the range $[0, 24]$, the last interval contains no observations and the curves become unstable at the end of the day. The Fourier basis is defined on $[0, 24]$ with period 24.
