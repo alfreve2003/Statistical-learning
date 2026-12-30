@@ -156,3 +156,156 @@ where $\phi_1, \ldots, \phi_K$ are known basis functions and the coefficients $c
 The number of basis functions $K$ controls the smoothness of the curves: using too few basis functions may flatten the peaks, while using too many may capture noise instead of the underlying signal. As there are only 24 observations per day, $K$ must be clearly smaller than 24.
 
 The B-splines are defined on $[0, 23]$, the range of the observed hours. With the range $[0, 24]$, the last interval contains no observations and the curves become unstable at the end of the day. The Fourier basis is defined on $[0, 24]$ with period 24.
+
+```{r}
+# Data in the format used by fda: one row per hour, one column per day
+Y <- t(X)
+t_fine <- seq(0, 23, by = 0.1)   # fine grid to evaluate the smoothed curves
+```
+
+### Visual comparison of the bases
+
+We first smooth one weekday and one weekend day with both bases and different numbers of basis functions, and compare the smoothed curves with the hourly observations.
+
+```{r, fig.width = 10, fig.height = 8}
+
+# Smoothed curve of day i on the fine grid, for a given basis
+smooth_day <- function(i, basis) {
+  fit <- Data2fd(argvals = hours, y = X[i, ], basisobj = basis)
+  as.numeric(eval.fd(t_fine, fit))
+}
+
+# Observed values of day i and its smoothed versions with several bases
+plot_smooth <- function(i, bases, title) {
+  plot(hours, X[i, ], pch = 19, col = "grey",
+       xlab = "Hour of the day", ylab = "Number of rentals", main = title)
+  for (j in seq_along(bases))
+    lines(t_fine, smooth_day(i, bases[[j]]), col = j + 1, lwd = 2)
+  legend("topleft", legend = c("Observed", names(bases)),
+         col = c("grey", 2:(length(bases) + 1)), pch = c(19, NA, NA, NA),
+         lty = c(NA, 1, 1, 1), lwd = 2, bty = "n", cex = 0.8)
+}
+
+bs_bases <- list("K = 8"  = create.bspline.basis(rangeval = c(0, 23), nbasis = 8,  norder = 4),
+                 "K = 12" = create.bspline.basis(rangeval = c(0, 23), nbasis = 12, norder = 4),
+                 "K = 16" = create.bspline.basis(rangeval = c(0, 23), nbasis = 16, norder = 4))
+fo_bases <- list("K = 7"  = create.fourier.basis(rangeval = c(0, 24), nbasis = 7,  period = 24),
+                 "K = 11" = create.fourier.basis(rangeval = c(0, 24), nbasis = 11, period = 24),
+                 "K = 17" = create.fourier.basis(rangeval = c(0, 24), nbasis = 17, period = 24))
+
+par(mfrow = c(2, 2))
+plot_smooth(id_wd[1], bs_bases, paste("B-splines -", days[id_wd[1]], "(weekday)"))
+plot_smooth(id_we[1], bs_bases, paste("B-splines -", days[id_we[1]], "(weekend)"))
+plot_smooth(id_wd[1], fo_bases, paste("Fourier -", days[id_wd[1]], "(weekday)"))
+plot_smooth(id_we[1], fo_bases, paste("Fourier -", days[id_we[1]], "(weekend)"))
+par(mfrow = c(1, 1))
+```
+
+With few basis functions, both bases flatten the peaks of the weekday, especially the morning one, while the weekend curve, which is smoother, is well represented with fewer functions. As $K$ increases, the curves get closer to the observations and capture both peaks.
+
+### Choice of the number of basis functions
+
+To choose $K$, we use leave-one-out cross-validation: for each hour, we fit the curves without that hour and compute the error when predicting it. We compare this cross-validation error with the training error, that is, the error between the smoothed curves and the observations used to fit them.
+
+```{r}
+
+# Training RMSE: error between the smoothed curves and the hourly observations
+train_rmse <- function(basis) {
+  fit <- Data2fd(argvals = hours, y = Y, basisobj = basis)
+  sqrt(mean((eval.fd(hours, fit) - Y)^2))
+}
+
+# Cross-validation RMSE: each hour is predicted from the curves fitted without it
+cv_rmse <- function(basis) {
+  err <- matrix(NA, nrow = 24, ncol = n_days)
+  for (j in 1:24) {
+    fit_j <- Data2fd(argvals = hours[-j], y = Y[-j, ], basisobj = basis)
+    err[j, ] <- eval.fd(hours[j], fit_j) - Y[j, ]
+  }
+  sqrt(mean(err^2))
+}
+
+nb_bs <- c(6, 8, 10, 12, 14, 16)
+nb_fo <- c(5, 7, 9, 11, 13, 15, 17, 19, 21)   # Fourier bases need an odd number
+
+bs_list <- lapply(nb_bs, function(k) create.bspline.basis(rangeval = c(0, 23), nbasis = k, norder = 4))
+fo_list <- lapply(nb_fo, function(k) create.fourier.basis(rangeval = c(0, 24), nbasis = k, period = 24))
+
+basis_results <- data.frame(
+  Basis    = c(rep("B-splines", length(nb_bs)), rep("Fourier", length(nb_fo))),
+  K        = c(nb_bs, nb_fo),
+  Training = c(sapply(bs_list, train_rmse), sapply(fo_list, train_rmse)),
+  CV       = c(sapply(bs_list, cv_rmse),    sapply(fo_list, cv_rmse))
+)
+
+basis_results$Training<- round(basis_results$Training, 1)
+basis_results$CV<- round(basis_results$CV, 1)
+basis_results
+```
+
+```{r, fig.width = 10, fig.height = 4}
+basis_results %>%
+  pivot_longer(c(Training, CV), names_to = "Error", values_to = "RMSE") %>%
+  ggplot(aes(K, RMSE, colour = Basis)) +
+  geom_line() + geom_point() +
+  facet_wrap(~ Error, scales = "free_y") +
+  scale_y_log10() +
+  labs(title = "Training and cross-validation error as a function of the number of basis functions",
+       x = "Number of basis functions K", y = "RMSE (log scale)") +
+  theme_minimal()
+```
+
+As $K$ increases, the training error always decreases, but the cross-validation error does not. For the Fourier basis, it is minimised at $K = 17$ and increases again for larger values. For B-splines, it is minimised at $K = 8$ and grows very quickly for larger values. This is due to the hours at the ends of the day: when hour 0 or 23 is left out, the B-spline curve has to extrapolate and becomes very unstable. The Fourier basis does not have this problem, since it is periodic, and its cross-validation error is lower for every value of $K$.
+
+Based on these results, we choose a Fourier basis with $K = 17$ functions, which has the lowest cross-validation error.
+
+### Final representation
+
+```{r, fig.width = 8, fig.height = 5}
+
+# Final representation: Fourier basis with K = 17
+final_basis <- create.fourier.basis(rangeval = c(0, 24), nbasis = 17, period = 24)
+fd_days <- Data2fd(argvals = hours, y = Y, basisobj = final_basis)
+
+# Mean function of the smoothed curves
+mean_fd <- mean.fd(fd_days)
+
+plot(fd_days, col = adjustcolor("grey60", alpha.f = 0.2), lty = 1,
+     xlab = "Hour of the day", ylab = "Number of rentals",
+     main = "Smoothed daily curves and their mean")
+plot(mean_fd, add = TRUE, col = "red", lwd = 3)
+legend("topleft", legend = c("Daily curves", "Mean function"),
+       col = c("grey60", "red"), lty = 1, lwd = c(1, 3), bty = "n")
+```
+
+We compare the smoothed curves with the original hourly observations for four days.
+
+```{r, fig.width = 10, fig.height = 8}
+
+par(mfrow = c(2, 2))
+for (i in c(id_wd[1:2], id_we[1:2])) {
+  plot(hours, X[i, ], pch = 19, col = "grey40",
+       xlab = "Hour of the day", ylab = "Number of rentals",
+       main = paste(days[i], "-", day_info$day_type[i]))
+  lines(t_fine, eval.fd(t_fine, fd_days[i]), col = "red", lwd = 2)
+}
+par(mfrow = c(1, 1))
+
+# Mean of the smoothed weekday curves at the peak hours (8 h and 17 h), compared with the observed means
+fitted_final <- eval.fd(hours, fd_days)
+round(rbind(Smoothed = rowMeans(fitted_final[c(9, 18), day_info$day_type == "Weekday"]),
+            Observed = mean_wd[c(9, 18)]))
+
+# Proportion of negative values of the smoothed curves and minimum value
+mean(eval.fd(t_fine, fd_days) < 0)
+min(eval.fd(t_fine, fd_days))
+```
+
+The smoothed curves follow the hourly observations closely and keep the main features of the daily demand: the morning and afternoon peaks of weekdays (434 and 502 rentals on average at 8 h and 17 h, against 461 and 515 observed) and the wide peak of weekends.
+
+Advantages and disadvantages of the chosen representation: each day is now a smooth function defined for any $t$ in $[0, 24)$, which allows applying functional methods such as FPCA, and the Fourier basis is natural for a daily cycle, since it is periodic. On the other hand, with $K = 17$ coefficients for 24 observations, the dimension is only slightly reduced. The peaks, where the demand changes very quickly, are slightly underestimated, especially the morning one. Moreover, as Fourier functions are global, the curves show small oscillations at night and can take small negative values, which have no meaning for a number of rentals.
+
+```{r}
+# Objects needed in the following parts
+saveRDS(list(X = X, day_info = day_info, fd_days = fd_days), "part1_objects.rds")
+```
