@@ -1,5 +1,5 @@
 ---
-title: "Project"
+title: "Assignment 2: Discovering urban activity patterns"
 output: html_document
 date: "2026-12-30"
 ---
@@ -8,22 +8,136 @@ date: "2026-12-30"
 knitr::opts_chunk$set(echo = TRUE)
 ```
 
-## R Markdown
 
-This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+# Part 1. Exploring and representing functional data
 
-When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+```{r setup, message = FALSE, warning = FALSE}
+library(fda)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(knitr)
 
-```{r cars}
-summary(cars)
+seed <- 42
+set.seed(seed)
+
+bike <- read.csv("hour.csv")
+bike$dteday <- as.Date(bike$dteday)
+str(bike)
 ```
 
-## Including Plots
+## 1.1 Daily activity curves
 
-You can also embed plots, for example:
+Each day is represented by a curve $X_i(t)$, where $t = 0, 1,..., 23$ is the hour of the day and $X_i(t)$ is the number of rentals during that hour. We store the curves in a matrix with one row per day and one column per hour.
 
-```{r pressure, echo=FALSE}
-plot(pressure)
+```{r}
+days <- sort(unique(bike$dteday))
+n_days <- length(days)
+hours <- 0:23
+
+# Number of days which recorded an specific
+# amount of hours
+table(table(bike$dteday))
+
+# Matrix of daily curves: one row per day, one column per hour 
+X <- matrix(0, nrow = n_days, ncol = 24,
+            dimnames = list(as.character(days), paste0("h", hours)))
+
+# We fill the matrix with the data
+day_index <- as.integer(factor(bike$dteday)) # row of each record: 1 for the first day, 
+# 2 for the second...
+
+X[cbind(day_index, bike$hr + 1)] <- bike$cnt
+dim(X)
+```
+The dataset contains 17379 hourly records for 731 days, instead of the 17544 that a complete record would give. 655 days have the 24 hours, 68 days miss one or two hours and 8 days have fewer than 20 hours. The most extreme case is one day with a single hour recorded. The dataset only contains the hours in which the system registered activity, so we treat the missing hours as hours with no rentals and set them to 0.
+
+We also store some information about each day such as type of day, season, year or weather. These variables are only used to interpret the results, not to build the curves. We consider as weekend days which are Saturday or Sunday.
+
+With all of this, we are going to create a table in which each row represents a day and contains all the information listed before. It will be useful for interpreting the results.
+
+
+```{r}
+day_info <- bike %>%
+  group_by(dteday) %>%
+  summarise(season     = first(season),      # 1 = winter, 2 = spring, 3 = summer, 4 = fall
+            yr         = first(yr),          # 0 = 2011, 1 = 2012
+            weekday    = first(weekday),     # 0 = Sunday, ..., 6 = Saturday
+            holiday    = first(holiday),
+            workingday = first(workingday),
+            weathersit = round(mean(weathersit)),   # average weather situation of the day
+            temp       = mean(temp),
+            .groups = "drop") %>%
+  mutate(day_type = ifelse(weekday %in% c(0, 6), "Weekend", "Weekday"))
 ```
 
-Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
+First we are going to plot ten weekdays and ten weekends, chosen randomly.
+
+```{r}
+set.seed(seed)
+id_wd <- sample(which(day_info$day_type == "Weekday"), 10)
+id_we <- sample(which(day_info$day_type == "Weekend"), 10)
+y_lim <- c(0, max(X[c(id_wd, id_we),]))
+
+par(mfrow = c(1, 2))
+matplot(hours, t(X[id_wd, ]), type = "l", lty = 1, col = "blue", ylim = y_lim,
+        xlab = "Hour of the day", ylab = "Number of rentals",
+        main = "Ten random weekdays")
+matplot(hours, t(X[id_we, ]), type = "l", lty = 1, col = "red", ylim = y_lim,
+        xlab = "Hour of the day", ylab = "Number of rentals",
+        main = "Ten random weekend days")
+par(mfrow = c(1, 1))
+```
+On the other hand, the mean daily curve is the average number of rentals at each hour, $\hat\mu(t) = \frac{1}{n}\sum_{i=1}^n X_i(t)$. We plot it together with all the curves, and also the mean curves of weekdays and weekends.
+
+```{r}
+mean_all <- colMeans(X)
+mean_wd <- colMeans(X[day_info$day_type == "Weekday", ])
+mean_we <- colMeans(X[day_info$day_type == "Weekend", ])
+matplot(hours, t(X), type = "l", lty = 1, col = "grey",
+        xlab = "Hour of the day", ylab = "Number of rentals",
+        main = "Daily curves and mean curves")
+lines(hours, mean_all, lwd = 3, col ="black")
+lines(hours, mean_wd,  lwd = 3, col = "green")
+lines(hours, mean_we,  lwd = 3, col = "orange")
+legend("topleft", legend = c("Mean (all days)", "Mean (weekdays)", "Mean (weekends)"),
+       col = c("black", "green", "orange"), lwd = c(3, 3, 3), bty = "n")
+```
+For both graphics (the one representing 10 random weekdays and weekends, and the one with the mean curves), several things might be said about the lines shapes. Probably the most important one is the existence of two peaks in the weekdays (one about 7h - 8h and the other between 17h and 18h) and the absence of them for the weekends, being substituted by a smooth and wide peak between 11h and 16h. The two peaks of the weekdays correspond to people going to work and coming home after it, while on weekends bikes are usually rented for leisure and tourism during the central hours of the day. Because there are more than the double of weekdays than weekends, the mean curve using all data looks pretty much similar to the one of the weekdays. Finally, in both cases the demand is quite scarce during the night, although on weekends bikes are used slightly more around midnight.
+
+Now we are going to study the variability across days, so we compute the standard deviation of the number of rentals at each hour, and the mean curves by season and by year.
+
+```{r}
+sd_hour <- apply(X, 2, sd)
+
+season_names <- c("Winter", "Spring", "Summer", "Autumn")
+mean_season <- sapply(1:4, function(s) colMeans(X[day_info$season == s, ]))
+
+weather_names <- c("Clear", "Mist / cloudy", "Light rain / snow")
+mean_weather <- sapply(1:3, function(w) colMeans(X[day_info$weathersit == w, ]))
+
+par(mfrow = c(1, 3))
+matplot(hours, sd_hour, type = "o", pch = 18,
+        xlab = "Hour of the day", ylab = "Standard deviation",
+        main = "Variability by hour")
+matplot(hours, mean_season, type = "l", lty = 1, lwd = 2, col = 1:4,
+        xlab = "Hour of the day", ylab = "Number of rentals",
+        main = "Mean daily curve by season")
+legend("topleft", legend = season_names, col = 1:4, lwd = 2, bty = "n", cex = 0.8)
+matplot(hours, mean_weather, type = "l", lty = 1, lwd = 2, col = 1:3,
+        xlab = "Hour of the day", ylab = "Number of rentals",
+        main = "Mean daily curve by weather")
+legend("topleft", legend = weather_names, col = 1:3, lwd = 2, bty = "n", cex = 0.8)
+par(mfrow = c(1, 1))
+
+# Mean number of daily rentals by year, season and weather situation
+tapply(rowSums(X), day_info$yr, mean)
+tapply(rowSums(X), factor(day_info$season, labels = season_names), mean)
+tapply(rowSums(X), factor(day_info$weathersit, labels = weather_names), mean)
+
+# Number of days in each weather situation
+table(day_info$weathersit)
+
+```
+Regarding the sources of variability, the first graphic shows that the standard deviation is almost zero during the night and reaches its maximum at the peak hours (8h and 17h - 18h), so the days differ mainly in the intensity of their peaks. The second one shows that all the seasons share the same shape, so the season only changes the level of the demand, with winter clearly below the rest. Finally, the weather has a similar effect: the worse the weather, the lower the demand during the whole day, although very few days belong to the rainy or snowy category.
+
