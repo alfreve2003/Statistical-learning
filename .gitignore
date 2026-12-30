@@ -1,15 +1,4 @@
-.RData
-.RDataTmp*
+.Rproj.user
 .Rhistory
-.Rproj.user/
-*_cache/
-*_files/
-# LaTeX auxiliary files
-Latex/*.aux
-Latex/*.fdb_latexmk
-Latex/*.fls
-Latex/*.log
-Latex/*.out
-Latex/*.synctex.gz
-Latex/*.toc
-Latex/Report.pdf
+.RData
+.Ruserdata
