@@ -420,7 +420,7 @@ The final part of this section consists on reconstructing few daily curves using
 $$
 \hat X_i(t) = \hat\mu(t) + \sum_{k=1}^{r} \xi_{ik}\,\phi_k(t).
 $$
-In our case we select $r=2$. We compute the error of this reconstruction with respect to the hourly observations for different numbers of components.
+Due to the previous analysis, a suitable selection may be $r=2$. We are going to compute the error of the reconstruction with respect to the hourly observations for different numbers of components, so we can prove if our previous hypothesis makes sense.
 
 
 ```{r fpca-reconstruction-error}
@@ -436,3 +436,25 @@ recon_error <- data.frame(
 )
 head(recon_error)
 ```
+We appreciate that the greatest gain comes when we go from one principal component to two. After that, RMSE decreases but considerably slower, so taking only the first two components is a fair trade between good approximation and low complexity.
+
+Choosing $r=2$, we compare the smoothed curves with the original hourly observations for four days.
+
+```{r fpca-reconstruction, fig.width = 10, fig.height = 8}
+r <- 2
+par(mfrow = c(2, 2))
+for (i in c(id_wd[1:2], id_we[1:2])) {
+  recon_i <- mu_grid + H_grid[, 1:r] %*% scores[i, 1:r]
+  plot(hours, X[i, ], pch = 19, col = "grey",
+       ylim = range(c(X[i, ], recon_i)),
+       xlab = "Hour of the day", ylab = "Number of rentals",
+       main = paste(days[i], "-", day_info$day_type[i]))
+  lines(t_grid, eval.fd(t_grid, fd_days[i]), col = "black", lwd = 2)
+  lines(t_grid, recon_i, col = "red", lwd = 2, lty = 2)
+  legend("topleft", legend = c("Observed", "Smoothed curve", "Reconstruction (2 FPCs)"),
+         col = c("grey40", "black", "red"), pch = c(19, NA, NA), lty = c(NA, 1, 2),
+         lwd = 2, bty = "n", cex = 0.8)
+}
+par(mfrow = c(1, 1))
+```
+With only two components, the reconstructed curve maintain the most important patterns of the original ones, like the two peaks of weekdays or the midday peak of weekends. As said before, RMSE with respect to the hourly observations goes from 79.9 rentals with one component to 37.5 with two, and then decreases slowly (30.8 with three components and 24.1 with five). The details that are lost are mainly the exact height of the peaks and small differences between the morning and evening peaks, which correspond to the discarded components. Compared with the smoothed curves, which use 17 coefficients, each day is now summarised by only two scores.
